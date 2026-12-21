@@ -109,7 +109,7 @@ function closedEyes(c,pts){
 
 const skin=new THREE.MeshBasicMaterial({side:THREE.DoubleSide});
 const std=color=>new THREE.MeshStandardMaterial({color,roughness:.85,side:THREE.DoubleSide});
-const hair=std($('hair').value), shirt=std($('shirt').value), pants=std(0x2b3148), shoe=std(0x151515);
+const hair=std($('hair').value), shirt=std($('shirt').value);
 let person;
 scene.add(new THREE.HemisphereLight(0xffffff,0x666677,2.6));
 $('hair').oninput=e=>hair.color.set(e.target.value);
@@ -144,30 +144,16 @@ function headBack(pos){
 function body(){
   const group=new THREE.Group(), Z=-.3;
   const add=(geo,mat,x,y,z=Z)=>{const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);group.add(m);return m};
-  const limb=(mat,a,b,r)=>{
-    const A=new THREE.Vector3(a[0],a[1],Z), d=new THREE.Vector3(b[0],b[1],Z).sub(A);
-    const m=add(new THREE.CapsuleGeometry(r,d.length(),6,16),mat,0,0);
-    m.position.copy(A).addScaledVector(d,.5);
-    m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize());
-  };
-  add(new THREE.CylinderGeometry(.15,.17,.4,24),skin,0,-.42,Z-.02);
-  add(new THREE.CapsuleGeometry(.34,.55,8,24),shirt,0,-1.01).scale.set(1.2,1,.68);
-  add(new THREE.SphereGeometry(.34,24,16),pants,0,-1.45).scale.set(1.05,.6,.7);
-  for(const s of [-1,1]){
-    limb(shirt,[s*.4,-.76],[s*.56,-1.15],.11);
-    limb(skin,[s*.56,-1.15],[s*.66,-1.68],.075);
-    add(new THREE.SphereGeometry(.09,16,12),skin,s*.68,-1.8).scale.set(.8,1.2,.6);
-    limb(pants,[s*.18,-1.5],[s*.2,-2.05],.15);
-    limb(pants,[s*.2,-2.05],[s*.21,-2.65],.11);
-    add(new THREE.BoxGeometry(.23,.12,.4),shoe,s*.21,-2.8,Z+.08);
-  }
+  // কাঁধ ও বুক
+  const shape=[[0,-1.15],[.56,-1.15],[.55,-.92],[.47,-.74],[.3,-.64],[.17,-.57],[0,-.57]].map(p=>new THREE.Vector2(...p));
+  add(new THREE.LatheGeometry(shape,48),shirt,0,0).scale.set(1.25,1,.62);
   return group;
 }
 
 function frame(){
   const near=$('close').checked;
-  controls.target.set(0,near?0:-1.15,0);
-  camera.position.set(0,near?0:-1.15,near?2:6.4);
+  controls.target.set(0,near?0:-.35,0);
+  camera.position.set(0,near?0:-.35,near?2:3.3);
   controls.update();
 }
 $('close').onchange=frame;
