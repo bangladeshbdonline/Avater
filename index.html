@@ -58,7 +58,7 @@ try{
   controls.minDistance=.5; controls.maxDistance=8;
   const resize=()=>{renderer.setSize(view.clientWidth,view.clientHeight);camera.aspect=view.clientWidth/view.clientHeight;camera.updateProjectionMatrix()};
   new ResizeObserver(resize).observe(view);
-  renderer.setAnimationLoop(()=>renderer.render(scene,camera));
+  renderer.setAnimationLoop(t=>{moveEyes(t);renderer.render(scene,camera)});
 
   const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
   const vision=await import(base+'/vision_bundle.mjs');
@@ -79,9 +79,9 @@ $('file').onchange=async e=>{
     const c=document.createElement('canvas');
     c.width=Math.round(img.width*s); c.height=Math.round(img.height*s);
     c.getContext('2d').drawImage(img,0,0,c.width,c.height);
-    const pts=landmarker.detect(c).faceLandmarks[0]?.slice(0,468);
+    const all=landmarker.detect(c).faceLandmarks[0], pts=all?.slice(0,468);
     if(!pts)return say('মুখ খুঁজে পাওয়া যায়নি। সামনে থেকে তোলা পরিষ্কার ছবি দিন।');
-    build(c,pts);
+    build(c,pts,all.slice(468));
     say('হয়ে গেছে। মাউস বা আঙুল দিয়ে টেনে ঘুরিয়ে দেখুন।');
   }catch(err){console.error(err);say('ছবিটি পড়া যায়নি। JPG বা PNG ছবি দিন।')}
 };
@@ -115,7 +115,8 @@ const skin=new THREE.MeshBasicMaterial({side:THREE.DoubleSide});
 const std=color=>new THREE.MeshStandardMaterial({color,roughness:.85,side:THREE.DoubleSide});
 const hair=std($('hair').value), shirt=std($('shirt').value);
 let person;
-scene.add(new THREE.HemisphereLight(0xffffff,0x666677,2.6));
+scene.add(new THREE.HemisphereLight(0xffffff,0x666677,2.2));
+const sun=new THREE.DirectionalLight(0xffffff,.9); sun.position.set(1,2,3); scene.add(sun);
 $('hair').oninput=e=>hair.color.set(e.target.value);
 $('shirt').oninput=e=>shirt.color.set(e.target.value);
 
@@ -142,7 +143,9 @@ function headBack(pos){
   g.setIndex([...skinIdx,...hairIdx]);
   g.addGroup(0,skinIdx.length,0); g.addGroup(skinIdx.length,hairIdx.length,1);
   g.computeVertexNormals();
-  return new THREE.Mesh(g,[skin,hair]);
+  const m=new THREE.Mesh(g,[skin,hair]);
+  m.name='head'; m.userData={rim,mid};
+  return m;
 }
 
 function body(){
@@ -162,7 +165,49 @@ function frame(){
 }
 $('close').onchange=$('reset').onclick=frame;
 
-function build(c,pts){
+function irisAnimator(c,pts,iris){
+  const canvas=()=>{const o=document.createElement('canvas');o.width=c.width;o.height=c.height;return o};
+  const base=canvas(), live=canvas(), b=base.getContext('2d'), l=live.getContext('2d');
+  b.drawImage(c,0,0);
+  const at=p=>[p.x*c.width,p.y*c.height];
+  const eyes=EYES.map(e=>{
+    const shape=new Path2D();
+    [...e.up,...[...e.low].reverse()].forEach((i,n)=>n?shape.lineTo(...at(pts[i])):shape.moveTo(...at(pts[i])));
+    const corner=pts[e.up[0]], dist=k=>Math.hypot(iris[k].x-corner.x,iris[k].y-corner.y);
+    const k=dist(0)<dist(5)?0:5, [x,y]=at(iris[k]), [ex,ey]=at(iris[k+1]), r=Math.hypot(ex-x,ey-y)*1.12;
+    // মণি আলাদা করে কাটা
+    const patch=canvas(), p=patch.getContext('2d');
+    p.clip(shape); p.beginPath(); p.arc(x,y,r,0,7); p.clip(); p.drawImage(c,0,0);
+    // মণির জায়গায় চোখের সাদা রং
+    const white=[-1.6,1.6].map(o=>c.getContext('2d').getImageData(x+o*r,y,1,1).data)
+      .sort((m,n)=>(n[0]+n[1]+n[2])-(m[0]+m[1]+m[2]))[0];
+    b.save(); b.clip(shape); b.fillStyle=`rgb(${white[0]},${white[1]},${white[2]})`;
+    b.filter='blur(1px)'; b.beginPath(); b.arc(x,y,r,0,7); b.fill(); b.restore();
+    return {shape,patch,r};
+  });
+  const draw=(dx,dy)=>{
+    l.drawImage(base,0,0);
+    for(const e of eyes){l.save();l.clip(e.shape);l.drawImage(e.patch,dx*e.r,dy*e.r);l.restore()}
+  };
+  draw(0,0);
+  return {live,draw};
+}
+
+const look={x:0,y:0,tx:0,ty:0,next:0,last:0};
+function moveEyes(time){
+  if(!mesh||!$('eyes').checked||$('wire').checked||time-look.last<40)return;
+  look.last=time;
+  if(time>look.next){
+    look.tx=(Math.random()-.5)*1.1; look.ty=(Math.random()-.5)*.35;
+    look.next=time+700+Math.random()*1500;
+  }
+  if(Math.abs(look.tx-look.x)+Math.abs(look.ty-look.y)<.02)return;
+  look.x+=(look.tx-look.x)*.45; look.y+=(look.ty-look.y)*.45;
+  mesh.userData.anim.draw(look.x,look.y);
+  mesh.userData.map.needsUpdate=true;
+}
+
+function build(c,pts,iris){
   const W=c.width,H=c.height;
   const xs=pts.map(p=>p.x*W), ys=pts.map(p=>p.y*H);
   const cx=(Math.min(...xs)+Math.max(...xs))/2, cy=(Math.min(...ys)+Math.max(...ys))/2;
@@ -181,7 +226,8 @@ function build(c,pts){
   g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
   g.setIndex(idx);
   g.computeVertexNormals();
-  const map=new THREE.CanvasTexture(c);
+  const anim=irisAnimator(c,pts,iris);
+  const map=new THREE.CanvasTexture(anim.live);
   map.colorSpace=THREE.SRGBColorSpace;
   const shut=new THREE.CanvasTexture(closedEyes(c,pts));
   shut.colorSpace=THREE.SRGBColorSpace;
@@ -193,10 +239,11 @@ function build(c,pts){
   skin.color.setRGB(rgb[0]/255,rgb[1]/255,rgb[2]/255,THREE.SRGBColorSpace);
   if(mesh){person.traverse(o=>o.geometry?.dispose());scene.remove(person);mesh.userData.map.dispose();mesh.userData.shut.dispose();mesh.material.dispose()}
   mesh=new THREE.Mesh(g,new THREE.MeshBasicMaterial({map,side:THREE.DoubleSide}));
-  mesh.userData={map,shut};
+  mesh.userData={map,shut,anim};
   mesh.name='face';
   person=new THREE.Group();
-  person.add(mesh,headBack(pos),body());
+  const head=headBack(pos);
+  person.add(mesh,head,body());
   scene.add(person);
   wire(); frame(); $('save').disabled=false;
 }
